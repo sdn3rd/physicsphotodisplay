@@ -1,0 +1,556 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Interactive Photo with Physics</title>
+  <style>
+    :root {
+      --bg-0: 12 12 14;
+      --bg-1: 20 20 24;
+      --navy: 44 54 78;
+      --navy-d: 31 35 50;
+      --maroon: 128 0 32;
+      --purple: 128 0 128;
+      --gold: 212 175 55;
+      --pink-d: 176 36 92;
+      --blur: clamp(60px, 12vmin, 140px);
+      --bleed: 28vmax;
+      --photo-border: 255 255 255;
+      --photo-shadow: 0 22px 60px rgba(0,0,0,.45), 0 10px 22px rgba(0,0,0,.35);
+    }
+
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg-0: 232 232 236;
+        --bg-1: 246 246 250;
+        --photo-border: 22 22 26;
+        --photo-shadow: 0 12px 40px rgba(0,0,0,.18), 0 6px 18px rgba(0,0,0,.12);
+      }
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    
+    body {
+      min-height: 100vh;
+      background: linear-gradient(180deg, rgb(var(--bg-1)) 0%, rgb(var(--bg-0)) 100%);
+      color: rgb(235 238 242);
+      overflow: hidden;
+      font-family: system-ui, -apple-system, sans-serif;
+      touch-action: none;
+    }
+
+    .white-overlay {
+      position: fixed;
+      inset: 0;
+      background: white;
+      z-index: 100;
+      pointer-events: none;
+      opacity: 1;
+      transition: opacity 2s ease-out;
+    }
+
+    .white-overlay.fade-out {
+      opacity: 0;
+    }
+
+    .glow-bg {
+      position: fixed;
+      inset: calc(-1 * var(--bleed));
+      z-index: -2;
+      pointer-events: none;
+      background:
+        radial-gradient(60vmax 45vmax at 58% 42%, rgba(var(--gold)/0.85) 0%, rgba(var(--gold)/0.45) 20%, rgba(var(--gold)/0.0) 58%),
+        radial-gradient(52vmax 40vmax at 46% 52%, rgba(var(--maroon)/0.75) 0%, rgba(var(--maroon)/0.0) 55%),
+        radial-gradient(65vmax 50vmax at 82% 18%, rgba(var(--purple)/0.85) 0%, rgba(var(--purple)/0.4) 22%, rgba(var(--purple)/0.0) 58%),
+        radial-gradient(72vmax 52vmax at 14% 38%, rgba(var(--navy)/0.9) 0%, rgba(var(--navy)/0.45) 24%, rgba(var(--navy)/0.0) 62%);
+      filter: blur(var(--blur));
+      animation: floaty 28s ease-in-out infinite alternate;
+    }
+
+    @keyframes floaty { 
+      0% { transform: translate3d(0,0,0); } 
+      100% { transform: translate3d(1.6vmax,-1.6vmax,0); } 
+    }
+
+    .content {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+
+    .photo-wrap {
+      position: relative;
+      aspect-ratio: 4 / 3;
+      width: min(85vw, 700px);
+      max-height: min(75vh, 525px);
+      border: 8px solid rgb(var(--photo-border));
+      border-radius: 16px;
+      box-shadow: var(--photo-shadow);
+      background: #000;
+      overflow: hidden;
+      cursor: grab;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: none;
+      opacity: 0;
+      transform: translate(0px, 0px) rotate(-2deg) scale(0.9);
+      transition: opacity 1.5s ease;
+    }
+
+    .photo-wrap.ready {
+      opacity: 1;
+    }
+
+    .photo-wrap.dragging {
+      cursor: grabbing;
+    }
+
+    .photo-wrap img { 
+      width: 100%; 
+      height: 100%; 
+      object-fit: cover; 
+      display: block; 
+      pointer-events: none;
+      -webkit-user-drag: none;
+    }
+
+    .debug {
+      position: fixed;
+      top: 10px;
+      left: 10px;
+      background: rgba(0,0,0,0.7);
+      color: white;
+      padding: 10px;
+      font-size: 11px;
+      border-radius: 5px;
+      z-index: 50;
+      font-family: monospace;
+      min-width: 150px;
+      transition: opacity 0.3s ease;
+    }
+    
+    .debug.hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .lightbox {
+      position: fixed; 
+      inset: 0; 
+      z-index: 1000; 
+      display: none;
+      background: rgba(0,0,0,.9);
+      align-items: center; 
+      justify-content: center;
+      padding: 20px;
+    }
+
+    .lightbox:target { 
+      display: flex; 
+    }
+
+    .lightbox-inner {
+      position: relative; 
+      max-width: 95vw; 
+      max-height: 90vh;
+      display: grid; 
+      place-items: center;
+      z-index: 1001;
+    }
+
+    .lightbox-inner img { 
+      max-width: 100%; 
+      max-height: 100%; 
+      object-fit: contain; 
+    }
+
+    .lb-actions { 
+      position: fixed; 
+      left: 20px; 
+      top: 20px; 
+      display: flex; 
+      gap: 12px; 
+      z-index: 1002;
+    }
+    
+    .btn-icon { 
+      appearance: none; 
+      border: 0; 
+      width: 44px; 
+      height: 44px; 
+      border-radius: 50%; 
+      font-size: 24px; 
+      cursor: pointer; 
+      text-decoration: none; 
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(255,255,255,.2); 
+      color: white; 
+      border: 2px solid rgba(255,255,255,.3); 
+      backdrop-filter: blur(10px);
+    }
+    
+    .btn-icon:hover {
+      background: rgba(255,255,255,.3);
+      transform: scale(1.1);
+    }
+
+    .hint {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(0,0,0,0.7);
+      color: white;
+      padding: 8px 16px;
+      border-radius: 20px;
+      font-size: 13px;
+      z-index: 100;
+      opacity: 0;
+      transition: opacity 0.3s ease;
+    }
+
+    .hint.show {
+      opacity: 1;
+    }
+  </style>
+</head>
+<body>
+  <div class="white-overlay" id="overlay"></div>
+  <div class="glow-bg"></div>
+
+  <main class="content">
+    <div class="photo-wrap" id="photo">
+      <img src="https://picsum.photos/800/600?random=1" alt="Interactive photo" />
+    </div>
+  </main>
+
+  <div class="debug" id="debug">Loading...</div>
+  <div class="hint" id="hint">Double-tap to view full size</div>
+
+  <div id="view" class="lightbox">
+    <div class="lb-actions">
+      <a class="btn-icon" href="#">×</a>
+      <a class="btn-icon" href="https://picsum.photos/800/600?random=1" download>↓</a>
+    </div>
+    <div class="lightbox-inner">
+      <img src="https://picsum.photos/800/600?random=1" alt="Full size" />
+    </div>
+  </div>
+
+  <script>
+    // Get elements
+    const photo = document.getElementById('photo');
+    const overlay = document.getElementById('overlay');
+    const debug = document.getElementById('debug');
+    const hint = document.getElementById('hint');
+    
+    // State
+    let isDragging = false;
+    let isLightboxOpen = false;
+    let animationId = null;
+    let posX = 0, posY = 0;
+    let velX = 0, velY = 0;
+    let rotation = -2;
+    let rotVel = 0;
+    let dragStartX = 0, dragStartY = 0;
+    let lastMoveX = 0, lastMoveY = 0;
+    let lastMoveTime = 0;
+    
+    // Double tap detection
+    let lastTapTime = 0;
+    let tapCount = 0;
+    
+    // Shake detection
+    let shakeCount = 0;
+    let lastAccel = { x: 0, y: 0, z: 0 };
+    let hasMotionSupport = false;
+    
+    // Physics constants
+    const SPRING = 0.05;
+    const DAMPING = 0.93;
+    const ROT_DAMPING = 0.985;
+    
+    // Debug function
+    function updateDebug() {
+      debug.innerHTML = `
+        Drag: ${isDragging}<br>
+        Pos: ${posX.toFixed(1)}, ${posY.toFixed(1)}<br>
+        Rot: ${rotation.toFixed(1)}°<br>
+        Spin: ${rotVel.toFixed(2)}<br>
+        Shakes: ${shakeCount}<br>
+        Double-tap to view
+      `;
+    }
+    
+    // Get position from event
+    function getEventPos(e) {
+      if (e.touches && e.touches.length > 0) {
+        return { x: e.touches[0].clientX, y: e.touches[0].clientY };
+      }
+      return { x: e.clientX || 0, y: e.clientY || 0 };
+    }
+    
+    // Start dragging
+    function startDrag(e) {
+      e.preventDefault();
+      e.stopPropagation();
+      
+      // Check for two-finger tap on mobile
+      if (e.touches && e.touches.length === 2) {
+        window.location.hash = 'view';
+        return;
+      }
+      
+      const pos = getEventPos(e);
+      isDragging = true;
+      dragStartX = pos.x - posX;
+      dragStartY = pos.y - posY;
+      lastMoveX = pos.x;
+      lastMoveY = pos.y;
+      lastMoveTime = Date.now();
+      
+      photo.classList.add('dragging');
+      
+      // Double-tap detection
+      const now = Date.now();
+      if (now - lastTapTime < 300) {
+        // Double tap detected!
+        isDragging = false;
+        photo.classList.remove('dragging');
+        window.location.hash = 'view';
+        return;
+      }
+      lastTapTime = now;
+      
+      updateDebug();
+    }
+    
+    // Handle drag move
+    function dragMove(e) {
+      if (!isDragging) return;
+      e.preventDefault();
+      
+      const pos = getEventPos(e);
+      const now = Date.now();
+      const dt = Math.max(now - lastMoveTime, 16);
+      
+      // Update position
+      posX = pos.x - dragStartX;
+      posY = pos.y - dragStartY;
+      
+      // Calculate spin from movement
+      const dx = pos.x - lastMoveX;
+      const dy = pos.y - lastMoveY;
+      
+      // Cross product for angular velocity (simplified)
+      const spin = (dx * posY - dy * posX) * 0.001;
+      rotVel = rotVel * 0.8 + spin * 0.2;
+      
+      lastMoveX = pos.x;
+      lastMoveY = pos.y;
+      lastMoveTime = now;
+      
+      updateDebug();
+    }
+    
+    // End dragging
+    function endDrag(e) {
+      if (!isDragging) return;
+      e.preventDefault();
+      
+      isDragging = false;
+      photo.classList.remove('dragging');
+      
+      // Calculate release velocity
+      const now = Date.now();
+      const dt = Math.max(now - lastMoveTime, 16);
+      
+      const pos = getEventPos(e);
+      velX = (pos.x - lastMoveX) / dt * 10;
+      velY = (pos.y - lastMoveY) / dt * 10;
+      
+      // Boost spin for flicks
+      if (Math.abs(velX) + Math.abs(velY) > 5) {
+        rotVel *= 1.5;
+      }
+      
+      updateDebug();
+    }
+    
+    // Handle device shake
+    function handleMotion(e) {
+      if (!e.accelerationIncludingGravity) return;
+      
+      const accel = e.accelerationIncludingGravity;
+      const deltaX = Math.abs(accel.x - lastAccel.x);
+      const deltaY = Math.abs(accel.y - lastAccel.y);
+      const deltaZ = Math.abs(accel.z - lastAccel.z);
+      const totalDelta = deltaX + deltaY + deltaZ;
+      
+      if (totalDelta > 15) {
+        // Shake detected
+        shakeCount++;
+        const angle = Math.random() * Math.PI * 2;
+        const power = Math.min(totalDelta * 2, 100);
+        
+        velX += Math.cos(angle) * power;
+        velY += Math.sin(angle) * power;
+        rotVel += (Math.random() - 0.5) * totalDelta * 2;
+        
+        posX += (Math.random() - 0.5) * 30;
+        posY += (Math.random() - 0.5) * 30;
+      }
+      
+      lastAccel = { x: accel.x, y: accel.y, z: accel.z };
+    }
+    
+    // Request motion permission (iOS 13+)
+    function requestMotionPermission() {
+      if (typeof DeviceMotionEvent !== 'undefined' && 
+          typeof DeviceMotionEvent.requestPermission === 'function') {
+        DeviceMotionEvent.requestPermission()
+          .then(response => {
+            if (response === 'granted') {
+              window.addEventListener('devicemotion', handleMotion);
+              hasMotionSupport = true;
+            }
+          })
+          .catch(console.error);
+      } else if ('DeviceMotionEvent' in window) {
+        window.addEventListener('devicemotion', handleMotion);
+        hasMotionSupport = true;
+      }
+    }
+    
+    // Animation loop
+    function animate() {
+      if (isLightboxOpen) {
+        animationId = null;
+        return;
+      }
+      
+      if (!isDragging) {
+        // Spring force to center
+        velX -= posX * SPRING;
+        velY -= posY * SPRING;
+        
+        // Damping
+        velX *= DAMPING;
+        velY *= DAMPING;
+        rotVel *= ROT_DAMPING;
+        
+        // Update
+        posX += velX;
+        posY += velY;
+        rotation += rotVel;
+        
+        // Stop tiny movements
+        if (Math.abs(velX) < 0.01) velX = 0;
+        if (Math.abs(velY) < 0.01) velY = 0;
+        if (Math.abs(rotVel) < 0.01) rotVel = 0;
+        
+        // Return to tilt when at rest
+        if (Math.abs(rotVel) < 0.1 && Math.abs(posX) < 5 && Math.abs(posY) < 5) {
+          rotation += (-2 - rotation) * 0.02;
+        }
+      }
+      
+      // Apply transform
+      photo.style.transform = `translate(${posX}px, ${posY}px) rotate(${rotation}deg) scale(1)`;
+      
+      updateDebug();
+      animationId = requestAnimationFrame(animate);
+    }
+    
+    // Handle lightbox state
+    function checkLightboxState() {
+      const wasOpen = isLightboxOpen;
+      isLightboxOpen = window.location.hash === '#view';
+      
+      if (isLightboxOpen) {
+        debug.classList.add('hidden');
+        hint.classList.remove('show');
+        if (animationId) {
+          cancelAnimationFrame(animationId);
+          animationId = null;
+        }
+      } else {
+        debug.classList.remove('hidden');
+        if (!animationId && wasOpen) {
+          animate();
+        }
+      }
+    }
+    
+    // Listen for hash changes
+    window.addEventListener('hashchange', checkLightboxState);
+    
+    // Initialize
+    window.addEventListener('load', () => {
+      // Fade out overlay
+      setTimeout(() => {
+        overlay.classList.add('fade-out');
+      }, 100);
+      
+      // Make photo visible
+      setTimeout(() => {
+        photo.classList.add('ready');
+        
+        // Show hint briefly
+        hint.classList.add('show');
+        setTimeout(() => {
+          hint.classList.remove('show');
+        }, 3000);
+      }, 500);
+      
+      // Attach events
+      setTimeout(() => {
+        // Mouse events
+        photo.addEventListener('mousedown', startDrag);
+        document.addEventListener('mousemove', dragMove);
+        document.addEventListener('mouseup', endDrag);
+        
+        // Touch events
+        photo.addEventListener('touchstart', startDrag, { passive: false });
+        document.addEventListener('touchmove', dragMove, { passive: false });
+        document.addEventListener('touchend', endDrag, { passive: false });
+        document.addEventListener('touchcancel', endDrag, { passive: false });
+        
+        // Desktop double-click
+        photo.addEventListener('dblclick', (e) => {
+          e.preventDefault();
+          window.location.hash = 'view';
+        });
+        
+        // Request motion permission on first interaction (iOS)
+        photo.addEventListener('touchstart', () => {
+          if (!hasMotionSupport) {
+            requestMotionPermission();
+          }
+        }, { once: true });
+        
+        // Initialize motion detection
+        requestMotionPermission();
+        
+        // Close lightbox on background click
+        document.addEventListener('click', (e) => {
+          if (e.target.closest('.lightbox') && !e.target.closest('.lightbox-inner') && !e.target.closest('.lb-actions')) {
+            window.location.hash = '';
+          }
+        });
+        
+        // Start animation
+        animate();
+        
+        debug.innerHTML = 'Ready! Drag or double-tap.';
+      }, 1000);
+    });
+  </script>
+</body>
+</html>
